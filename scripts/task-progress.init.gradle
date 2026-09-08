@@ -1,0 +1,17 @@
+gradle.taskGraph.whenReady { graph ->
+    def tasks = graph.allTasks
+    def total = tasks.size()
+    def completed = new java.util.concurrent.atomic.AtomicInteger(0)
+
+    gradle.taskGraph.beforeTask { task ->
+        def next = Math.min(completed.get() + 1, total)
+        println("SCREENREST_PROGRESS|BEGIN|${next}|${total}|${task.path}")
+        System.out.flush()
+    }
+
+    gradle.taskGraph.afterTask { task, state ->
+        def finished = completed.incrementAndGet()
+        println("SCREENREST_PROGRESS|END|${finished}|${total}|${task.path}")
+        System.out.flush()
+    }
+}

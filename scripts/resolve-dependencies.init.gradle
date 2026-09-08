@@ -1,0 +1,82 @@
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+
+    if (root.tasks.findByName("screenRestDownloadDependencies") == null) {
+        root.tasks.register("screenRestDownloadDependencies") {
+            group = "build setup"
+            description = "Resolves only the dependency configurations required for the debug APK."
+
+            doLast {
+                def entries = []
+                root.allprojects.sort { left, right -> left.path <=> right.path }.each { project ->
+                    project.configurations
+                        .findAll { configuration ->
+                            if (!configuration.canBeResolved) {
+                                return false
+                            }
+
+                            def name = configuration.name
+                            def lowerName = name.toLowerCase(Locale.ROOT)
+                            def exactDebugBuildConfiguration = name in [
+                                "androidApis",
+                                "androidJdkImage",
+                                "coreLibraryDesugaring",
+                                "debugAnnotationProcessorClasspath",
+                                "debugCompileClasspath",
+                                "debugRuntimeClasspath"
+                            ]
+                            def kotlinCompilerConfiguration =
+                                lowerName.contains("kotlincompiler") &&
+                                !lowerName.contains("androidtest") &&
+                                !lowerName.contains("unittest") &&
+                                !lowerName.contains("testfixtures") &&
+                                !lowerName.contains("release")
+                            def kotlinBuildToolsConfiguration =
+                                lowerName.contains("kotlinbuildtools") &&
+                                !lowerName.contains("androidtest") &&
+                                !lowerName.contains("unittest")
+
+                            return exactDebugBuildConfiguration ||
+                                kotlinCompilerConfiguration ||
+                                kotlinBuildToolsConfiguration
+                        }
+                        .sort { left, right -> left.name <=> right.name }
+                        .each { configuration ->
+                            entries.add([project: project, configuration: configuration])
+                        }
+                }
+
+                def total = entries.size()
+                if (total == 0) {
+                    println("SCREENREST_PROGRESS|END|0|0|No resolvable configurations")
+                    return
+                }
+
+                entries.eachWithIndex { entry, zeroBasedIndex ->
+                    def index = zeroBasedIndex + 1
+                    def label = "${entry.project.path}:${entry.configuration.name}"
+                    println("SCREENREST_PROGRESS|BEGIN|${index}|${total}|${label}")
+                    System.out.flush()
+
+                    def artifactView = entry.configuration.incoming.artifactView {
+                        lenient = true
+                    }
+                    artifactView.files.files.each { file ->
+                        file.length()
+                    }
+
+                    def failures = artifactView.artifacts.failures
+                    if (!failures.empty) {
+                        failures.each { failure ->
+                            logger.error("Dependency resolution failure in ${label}: ${failure.message}")
+                        }
+                        throw new GradleException("Failed to resolve one or more dependencies for ${label}")
+                    }
+
+                    println("SCREENREST_PROGRESS|END|${index}|${total}|${label}")
+                    System.out.flush()
+                }
+            }
+        }
+    }
+}

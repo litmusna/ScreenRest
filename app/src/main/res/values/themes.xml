@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.ScreenRest" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F7F9F6</item>
+        <item name="android:navigationBarColor">#F7F9F6</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
+

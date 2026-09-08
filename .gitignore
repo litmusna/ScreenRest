@@ -1,0 +1,41 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+.gradle-user-home/
+.gradle-bootstrap/
+.wrapper-bootstrap.gradle
+offline-repo/
+*.jks
+*.keystore
+
+# Local generated files and private device data
+.kotlin/
+logs/
+scripts/.jvm-compat/
+*.class
+*.apk
+*.aab
+*.db
+*.db-*
+*.sqlite*
+*.hprof
+hs_err_pid*
+.env
+.env.*
+keystore.properties
+睡眠记录本地备份*.json
+息屏记录*.json
+息屏记录*.csv
+
+# Personal development notes (kept locally)
+/构建安卓应用.md
+/ScreenRest 当前进度与后续规划.md
+/ScreenRest 项目依赖与环境总结.md
+/睡眠记录 多设备兼容与APK分发规划.md
+/睡眠记录 0.5.0 数据保存与版本迁移说明.md
