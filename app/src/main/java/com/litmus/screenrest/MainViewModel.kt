@@ -96,6 +96,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun ignoreSessions(sessionIds: Collection<Long>) {
+        if (sessionIds.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                repository.updateStatuses(sessionIds, ReviewStatus.IGNORED)
+            }.onSuccess { updated ->
+                reload(_uiState.value.lastScannedEventCount)
+                showMessage("已忽略 $updated 段息屏记录")
+            }.onFailure { error ->
+                showMessage("批量忽略失败：${error.message}")
+            }
+        }
+    }
+
     fun exportCsv(uri: Uri) {
         viewModelScope.launch {
             runCatching { repository.exportCsv(uri) }

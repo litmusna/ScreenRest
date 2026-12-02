@@ -33,6 +33,17 @@ class ScreenRepository(private val context: Context) {
             localBackup.writeIfConfigured(database.sessions())
         }
 
+    suspend fun updateStatuses(
+        ids: Collection<Long>,
+        status: ReviewStatus
+    ): Int = withContext(Dispatchers.IO) {
+        val updated = database.updateReviewStatuses(ids, status)
+        if (updated > 0) {
+            localBackup.writeIfConfigured(database.sessions())
+        }
+        updated
+    }
+
     suspend fun diagnostics(): DiagnosticSummary = withContext(Dispatchers.IO) {
         database.diagnosticSummary()
     }

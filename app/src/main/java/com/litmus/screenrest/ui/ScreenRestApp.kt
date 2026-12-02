@@ -12,7 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -65,7 +69,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.litmus.screenrest.MainUiState
 import com.litmus.screenrest.MainViewModel
 import com.litmus.screenrest.data.ReviewStatus
@@ -161,6 +167,7 @@ fun ScreenRestApp(viewModel: MainViewModel) {
                 state = state,
                 onSync = viewModel::syncNow,
                 onUpdateStatus = viewModel::updateStatus,
+                onBatchIgnore = viewModel::ignoreSessions,
                 modifier = Modifier.padding(innerPadding)
             )
 
@@ -192,6 +199,7 @@ private fun ReviewScreen(
     state: MainUiState,
     onSync: () -> Unit,
     onUpdateStatus: (Long, ReviewStatus) -> Unit,
+    onBatchIgnore: (Collection<Long>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pending = state.sessions
@@ -203,14 +211,41 @@ private fun ReviewScreen(
     var selectedReviewEpochDay by rememberSaveable {
         mutableLongStateOf(NO_SELECTED_REVIEW_DAY)
     }
+    var filterMediumDuration by rememberSaveable { mutableStateOf(false) }
+    var filterLongDuration by rememberSaveable { mutableStateOf(false) }
+    var batchControlsVisible by rememberSaveable { mutableStateOf(false) }
+    var showBatchDialog by rememberSaveable { mutableStateOf(false) }
     val selectedReviewDate = selectedReviewEpochDay
         .takeUnless { it == NO_SELECTED_REVIEW_DAY }
         ?.let(LocalDate::ofEpochDay)
     val pendingByDate = pending.groupBy { it.startDate() }
         .toSortedMap()
-    val visiblePending = selectedReviewDate
+    val currentCollection = selectedReviewDate
         ?.let { date -> pendingByDate[date].orEmpty() }
         ?: pending
+    val dateSummaryRoot = displayMode == ReviewDisplayMode.DATE_SUMMARY &&
+        selectedReviewDate == null
+    val visiblePending = if (dateSummaryRoot) {
+        currentCollection
+    } else {
+        currentCollection.filterByDuration(
+            includeMedium = filterMediumDuration,
+            includeLong = filterLongDuration
+        )
+    }
+    val currentCount = if (dateSummaryRoot) pending.size else visiblePending.size
+    val batchTargetIds = visiblePending.map(ScreenSession::id)
+
+    if (showBatchDialog) {
+        BatchIgnoreDialog(
+            onConfirm = {
+                showBatchDialog = false
+                batchControlsVisible = false
+                onBatchIgnore(batchTargetIds)
+            },
+            onCancel = { showBatchDialog = false }
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -229,9 +264,9 @@ private fun ReviewScreen(
                 ReviewHeaderCard(
                     title = when {
                         selectedReviewDate != null ->
-                            "当日还有 ${visiblePending.size} 段待确认"
+                            "当日还有 $currentCount 段待确认"
                         pending.isEmpty() -> "没有待确认记录"
-                        else -> "还有 ${pending.size} 段待确认"
+                        else -> "还有 $currentCount 段待确认"
                     },
                     detail = when {
                         !state.usageAccessGranted -> "授予使用情况访问权限后，应用才能读取息屏记录。"
@@ -244,18 +279,35 @@ private fun ReviewScreen(
                     loading = state.isLoading,
                     displayMode = displayMode,
                     selectedDate = selectedReviewDate,
+                    showDurationFilters = !dateSummaryRoot,
+                    filterMediumDuration = filterMediumDuration,
+                    filterLongDuration = filterLongDuration,
+                    batchControlsVisible = batchControlsVisible,
                     onSync = onSync,
                     onSelectTimeOrder = {
                         displayMode = ReviewDisplayMode.TIME_ORDER
                         selectedReviewEpochDay = NO_SELECTED_REVIEW_DAY
+                        batchControlsVisible = false
                     },
                     onSelectDateSummary = {
                         displayMode = ReviewDisplayMode.DATE_SUMMARY
                         selectedReviewEpochDay = NO_SELECTED_REVIEW_DAY
+                        batchControlsVisible = false
                     },
                     onBack = {
                         selectedReviewEpochDay = NO_SELECTED_REVIEW_DAY
-                    }
+                        batchControlsVisible = false
+                    },
+                    onToggleMediumFilter = {
+                        filterMediumDuration = !filterMediumDuration
+                    },
+                    onToggleLongFilter = {
+                        filterLongDuration = !filterLongDuration
+                    },
+                    onToggleBatchControls = {
+                        batchControlsVisible = !batchControlsVisible
+                    },
+                    onShowBatchDialog = { showBatchDialog = true }
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -278,6 +330,7 @@ private fun ReviewScreen(
                             count = sessions.size,
                             onClick = {
                                 selectedReviewEpochDay = date.toEpochDay()
+                                batchControlsVisible = false
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -300,6 +353,7 @@ private fun ReviewScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReviewHeaderCard(
     title: String,
@@ -307,12 +361,25 @@ private fun ReviewHeaderCard(
     loading: Boolean,
     displayMode: ReviewDisplayMode,
     selectedDate: LocalDate?,
+    showDurationFilters: Boolean,
+    filterMediumDuration: Boolean,
+    filterLongDuration: Boolean,
+    batchControlsVisible: Boolean,
     onSync: () -> Unit,
     onSelectTimeOrder: () -> Unit,
     onSelectDateSummary: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onToggleMediumFilter: () -> Unit,
+    onToggleLongFilter: () -> Unit,
+    onToggleBatchControls: () -> Unit,
+    onShowBatchDialog: () -> Unit
 ) {
-    Card {
+    Card(
+        modifier = Modifier.combinedClickable(
+            onClick = {},
+            onDoubleClick = onToggleBatchControls
+        )
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -375,6 +442,86 @@ private fun ReviewHeaderCard(
                         onClick = onSelectDateSummary,
                         label = { Text("按日期缩略排序") }
                     )
+                }
+            }
+            if (showDurationFilters) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = filterMediumDuration,
+                        onClick = onToggleMediumFilter,
+                        label = { Text("筛选时长30min-3h段") }
+                    )
+                    FilterChip(
+                        selected = filterLongDuration,
+                        onClick = onToggleLongFilter,
+                        label = { Text("筛选时长5h+段") }
+                    )
+                }
+            }
+            AnimatedVisibility(visible = batchControlsVisible) {
+                OutlinedButton(
+                    onClick = onShowBatchDialog,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, Color.White),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("批量删除时段")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchIgnoreDialog(
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Dialog(onDismissRequest = onCancel) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF071A2A),
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "是否要将当前集合的全部息屏时长记为“忽略”",
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("确认")
+                    }
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("取消")
+                    }
                 }
             }
         }
@@ -508,7 +655,22 @@ private fun ScreenSession.startDate(): LocalDate =
         .atZone(ZoneId.systemDefault())
         .toLocalDate()
 
+private fun List<ScreenSession>.filterByDuration(
+    includeMedium: Boolean,
+    includeLong: Boolean
+): List<ScreenSession> {
+    if (!includeMedium && !includeLong) return this
+    return filter { session ->
+        val duration = session.durationMs ?: return@filter false
+        (includeMedium && duration in MEDIUM_DURATION_MIN_MS..MEDIUM_DURATION_MAX_MS) ||
+            (includeLong && duration >= LONG_DURATION_MIN_MS)
+    }
+}
+
 private const val NO_SELECTED_REVIEW_DAY = Long.MIN_VALUE
+private const val MEDIUM_DURATION_MIN_MS = 30L * 60L * 1_000L
+private const val MEDIUM_DURATION_MAX_MS = 3L * 60L * 60L * 1_000L
+private const val LONG_DURATION_MIN_MS = 5L * 60L * 60L * 1_000L
 
 @Composable
 private fun DayScreen(
@@ -1021,7 +1183,7 @@ private fun SettingsScreen(
         }
         item {
             Text(
-                "版本 0.5.0 · 目标设备 Xiaomi 15 Pro / Android 15",
+                "版本 0.6.0 · 目标设备 Xiaomi 15 Pro / Android 15",
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

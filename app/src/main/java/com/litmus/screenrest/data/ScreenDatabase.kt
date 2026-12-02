@@ -118,6 +118,37 @@ class ScreenDatabase(context: Context) :
     }
 
     @Synchronized
+    fun updateReviewStatuses(
+        ids: Collection<Long>,
+        status: ReviewStatus
+    ): Int {
+        if (ids.isEmpty()) return 0
+
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("review_status", status.value)
+        }
+        var updated = 0
+        db.beginTransaction()
+        try {
+            ids.distinct().chunked(MAX_IDS_PER_UPDATE).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                val arguments = chunk.map(Long::toString).toTypedArray()
+                updated += db.update(
+                    "screen_sessions",
+                    values,
+                    "id IN ($placeholders) AND review_status = ${ReviewStatus.PENDING.value}",
+                    arguments
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return updated
+    }
+
+    @Synchronized
     fun mergeSessions(sessions: List<ScreenSession>): Int {
         val db = writableDatabase
         var merged = 0
@@ -212,6 +243,7 @@ class ScreenDatabase(context: Context) :
     companion object {
         private const val DATABASE_NAME = "screen_rest.db"
         private const val DATABASE_VERSION = 1
+        private const val MAX_IDS_PER_UPDATE = 900
         private val SESSION_COLUMNS = arrayOf(
             "id",
             "screen_off_ms",
